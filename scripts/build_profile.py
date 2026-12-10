@@ -59,8 +59,8 @@ TAGLINE = "Always open to interesting conversations, collaborations, and new opp
 PROMPT_USER = "anirudh@ml-lab"
 FIRMWARE = "ML-LAB FIRMWARE  REV 3.1"
 ABOUT = [
-    "Currently working on **ML/AI applications** and **data engineering pipelines**",
-    "Exploring **Deep Learning**, **LLMs**, and **MLOps**",
+    "Currently working on **RL/AI applications** and **data engineering pipelines**",
+    "Exploring **Deep Learning**, **LLMs**, **MLOps**, and **RL**",
     "Open to collaborating on **open source ML projects** and **full stack apps**",
     "Passionate about turning raw data into production-ready intelligent systems",
     "Fun fact: Things might break in production, but give me a terminal and "
