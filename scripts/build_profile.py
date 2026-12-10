@@ -3,7 +3,9 @@
 
     python scripts/build_profile.py
 
-Writes the card as separate pictures, so each repository row can be a link:
+Writes the card as separate pictures, so each boot-menu key and each
+repository row can be a link: assets/profile-head-<theme>.svg (title bar),
+assets/menu/<key>-<theme>.svg (menu keys, side by side),
 assets/profile-top-<theme>.svg, assets/repos/<repo>-<theme>.svg (one per row)
 and assets/profile-bottom-<theme>.svg. It also writes assets/data.json and
 the picture block of README.md (between the profile:start/end markers).
@@ -40,6 +42,7 @@ ASSETS = ROOT / "assets"
 SCRIPTS = ROOT / "scripts"
 DATA_FILE = ASSETS / "data.json"
 REPO_DIR = ASSETS / "repos"         # one picture per repository row, so each row can be a link
+MENU_DIR = ASSETS / "menu"          # one picture per boot-menu key, for the same reason
 README_FILE = ROOT / "README.md"
 README_START, README_END = "<!-- profile:start -->", "<!-- profile:end -->"
 PORTRAIT_FILE = SCRIPTS / "portrait.txt"
@@ -74,6 +77,22 @@ ABOUT = [
 ]
 # Function-key menu of the boot screen; the first entry is the open one.
 MENU = ["SYSTEM", "NOTES", "REPOS", "TOOLBOX", "ACTIVITY"]
+PORTFOLIO = "https://anirudhraj-sharma.github.io/portfolio/"
+LINKEDIN = "https://www.linkedin.com/in/anirudh-raj-sharma01/"
+# Where each menu key (and ESC EXIT) leads, and what the link opens.
+MENU_LINKS = {
+    "SYSTEM": (PORTFOLIO, "my portfolio website"),
+    "NOTES": (LINKEDIN, "my LinkedIn profile"),
+    "REPOS": (f"https://github.com/{USER}?tab=repositories", "all my repositories on GitHub"),
+    "TOOLBOX": (PORTFOLIO + "#skills", "the skills section of my portfolio"),
+    "ACTIVITY": (f"https://github.com/{USER}#js-contribution-activity-description",
+                 "my contribution graph on GitHub"),
+    "EXIT": (PORTFOLIO + "#contact", "the contact section of my portfolio"),
+}
+# The menu keys sit side by side as inline pictures. The blank piece is made
+# this many percent narrower so rounding can never push the last key onto a
+# new line; the shortfall is a fraction of a pixel.
+MENU_SLACK = 0.03
 
 # --------------------------------------------------------------------------
 # Palettes
@@ -434,23 +453,27 @@ class Card:
         self.fonts = fonts
         # The card is cut into pictures: "top", one "row:<k>" per repository
         # and "bottom". Each element is tagged with the pictures it shows in.
-        self.out: list[tuple[frozenset, str]] = []
+        self.out: list[tuple[frozenset, str, tuple | None]] = []
         self.defs: list[str] = []
         self.keyframes: list[str] = []
         self.y = 0.5
-        self.seg = "top"
+        self.seg = "head"                # the first window's title bar
         self.cuts: list[float] = []      # y of each cut between two pictures
+        self.band = (0.0, 0.0)           # y range of the boot-menu line
+        self.menu_cols: list[tuple[float, float, str | None]] = []   # x0, x1, MENU_LINKS key
         self.height = 0
 
-    def add(self, s: str, segs: frozenset | None = None) -> None:
-        self.out.append((segs or frozenset([self.seg]), s))
+    def add(self, s: str, segs: frozenset | None = None, xr: tuple | None = None) -> None:
+        """xr: the x range the element covers, for elements of the menu line
+        (cut into side-by-side pieces); None means the full width."""
+        self.out.append((segs or frozenset([self.seg]), s, xr))
 
     # ---- window chrome ----------------------------------------------------
     def window(self, cmd: str, caption: str, body) -> None:
         th, y = self.th, self.y
         seg0, start = self.seg, len(self.out)
         body_h = math.ceil(body(y + TITLE_H))   # whole pixels keep strokes crisp
-        spans = frozenset({seg0, self.seg}.union(*(t for t, _ in self.out[start:])))
+        spans = frozenset({seg0, self.seg}.union(*(t for t, _, _ in self.out[start:])))
         h = TITLE_H + body_h
         chrome = [
             f'<rect x="0.5" y="{num(y)}" width="959" height="{num(h)}" rx="10" fill="{th["page"]}"/>',
@@ -471,7 +494,7 @@ class Card:
         chrome.append(f'<rect x="{num(RIGHT - tag_w + .5)}" y="{num(cy - 10.5)}" width="{num(tag_w - 1)}" '
                       f'height="21" rx="10.5" fill="none" stroke="{th["border"]}"/>')
         chrome.append(text(RIGHT - tag_w / 2, cy + 4, caption, 11, "d", attrs=' text-anchor="middle"'))
-        self.out[start:start] = [(spans if i == 0 else frozenset([seg0]), c) for i, c in enumerate(chrome)]
+        self.out[start:start] = [(spans if i == 0 else frozenset([seg0]), c, None) for i, c in enumerate(chrome)]
         self.add(f'<rect x="0.5" y="{num(y)}" width="959" height="{num(h)}" rx="10" '
                  f'fill="none" stroke="{th["border"]}"/>', spans)
         self.y = y + h + GAP
@@ -481,35 +504,53 @@ class Card:
         th, d = self.th, self.data
         start = len(self.out)
         px0, px1 = 12, W - 12            # inset panel that holds the screen
+        band_y0 = top + 0.5              # just under the title bar's bottom line
+        self.seg = "band"
         top += 12
 
         # firmware line + a checkpoint loading counter
         hy = top + 26
-        self.add(text(LEFT, hy, FIRMWARE, 12, "a b"))
+        self.add(text(LEFT, hy, FIRMWARE, 12, "a b"), xr=(LEFT, LEFT + len(FIRMWARE) * cw(12)))
         label = "INIT model.ckpt "
         frames = [f"{v:3d}%" for v in range(0, 101, 5)]
         fx = RIGHT - runs_len([(label, ""), (frames[-1], ""), (" READY", "")]) * cw(12)
         t0, step = 0.15, 0.06
         for i, f in enumerate(frames[:-1]):
             self.add(text(fx, hy, [(label, "d"), (f, "t")], 12,
-                          attrs=f' class="pf" style="animation:fr {num(step)}s linear {num(t0 + i * step)}s"'))
+                          attrs=f' class="pf" style="animation:fr {num(step)}s linear {num(t0 + i * step)}s"'),
+                     xr=(fx, RIGHT))
         done = t0 + (len(frames) - 1) * step
         self.add(text(fx, hy, [(label, "d"), (frames[-1], "t"), (" READY", "k b")], 12,
-                      attrs=f' style="animation:up .01s linear {num(done)}s both"'))
+                      attrs=f' style="animation:up .01s linear {num(done)}s both"'), xr=(fx, RIGHT))
         self.add(f'<path d="M{px0} {num(top + 39.5)}H{px1}" stroke="{th["border"]}"/>')
 
         # function-key menu; the open entry is bold and underlined
         x, ny = LEFT, top + 62
         c12 = cw(12)
+        keys = []                        # (x0, x1, MENU_LINKS key) of each label
         for i, item in enumerate(MENU):
             key = f"F{i + 1}"
             on = i == 0
-            self.add(text(x, ny, [(key, "a b" if on else "d"), (" ", "t"), (item, "t b" if on else "d")], 12))
+            xr = (x, x + (len(key) + 1 + len(item)) * c12)
+            self.add(text(x, ny, [(key, "a b" if on else "d"), (" ", "t"), (item, "t b" if on else "d")], 12),
+                     xr=xr)
             if on:
                 ux = x + (len(key) + 1) * c12
-                self.add(f'<rect x="{num(ux)}" y="{num(ny + 4)}" width="{num(len(item) * c12)}" height="2" class="a"/>')
+                self.add(f'<rect x="{num(ux)}" y="{num(ny + 4)}" width="{num(len(item) * c12)}" height="2" '
+                         f'class="a"/>', xr=xr)
+            keys.append((*xr, item))
             x += (len(key) + len(item) + 4) * c12
-        self.add(text(RIGHT - len("ESC EXIT") * c12, ny, [("ESC", "d b"), (" EXIT", "d")], 12))
+        ex = RIGHT - len("ESC EXIT") * c12
+        self.add(text(ex, ny, [("ESC", "d b"), (" EXIT", "d")], 12), xr=(ex, RIGHT))
+        keys.append((ex, RIGHT, "EXIT"))
+        # The menu line runs from under the title bar to between the underline
+        # and the dotted rule, so it also holds the firmware line. It has to be
+        # this tall: an inline picture shorter than GitHub's 24 px line height
+        # leaves a gap under it on narrow screens. So clicking the firmware
+        # text opens the link of the key below it.
+        self.band = (band_y0, ny + 9.5)
+        self.menu_cols = menu_columns(keys)
+        self.seg = "top"
         self.add(f'<path d="M{LEFT} {num(top + 75.5)}H{RIGHT}" stroke="{th["border"]}" stroke-dasharray="1 3"/>')
 
         # left: portrait screen, as tall as the art needs at this width
@@ -586,9 +627,9 @@ class Card:
         self.add(text(lx, cap_y, cap, 12, attrs=' style="animation:up .3s linear 1.9s both"'))
 
         bottom = max(cap_y, y) + 22
-        self.out[start:start] = [(frozenset([self.seg]),
+        self.out[start:start] = [(frozenset({"band", "top"}),
             f'<rect x="{px0 + .5}" y="{num(top + .5)}" width="{px1 - px0 - 1}" height="{num(bottom - top - 1)}" '
-            f'rx="8" fill="{th["boot"]}" stroke="{th["border"]}"/>')]
+            f'rx="8" fill="{th["boot"]}" stroke="{th["border"]}"/>', None)]
         return bottom + 12 - (top - 12)
 
     def portrait_box(self, x: float, y: float, w: float, max_h: float) -> float:
@@ -776,12 +817,12 @@ class Card:
         self.add(text(x + w / 2, y + h - 12, name, 11, "t", attrs=' text-anchor="middle"'))
 
     # ---- assembly ---------------------------------------------------------
-    def style(self) -> str:
+    def style(self, weights: set | None = None) -> str:
         th = self.th
         faces = "".join(
             f"@font-face{{font-family:'Boot Mono';font-weight:{w};"
             f"src:url(data:font/woff2;base64,{b64}) format('woff2')}}"
-            for w, b64 in self.fonts.items())
+            for w, b64 in self.fonts.items() if weights is None or w in weights)
         return (
             faces
             + "svg{font-size:13px}"
@@ -819,14 +860,20 @@ class Card:
                              '<feGaussianBlur stdDeviation="2.2" result="b"/>'
                              '<feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>')
 
-    def slices(self) -> list[tuple[str, float, float]]:
-        """(name, y0, y1) of each picture, top to bottom, edge to edge."""
+    def slices(self) -> list[tuple[float, float, list[tuple[str, float, float]]]]:
+        """The pictures, as lines from top to bottom: (y0, y1, [(name, x0, x1)]).
+        Every line but the menu line is one full-width picture."""
+        b0, b1 = self.band
         names = ["top"] + [f"row:{k}" for k in range(len(self.cuts) - 1)] + ["bottom"]
-        edges = [0.0] + self.cuts + [self.height + TAIL]
-        return [(n, edges[i], edges[i + 1]) for i, n in enumerate(names)]
+        edges = [b1] + self.cuts + [self.height + TAIL]
+        return ([(0.0, b0, [("head", 0.0, float(W))]),
+                 (b0, b1, [(f"menu:{(key or 'gap').lower()}", x0, x1) for x0, x1, key in self.menu_cols])]
+                + [(edges[i], edges[i + 1], [(n, 0.0, float(W))]) for i, n in enumerate(names)])
 
-    def svg(self, name: str, y0: float, y1: float) -> str:
-        body = "".join(s for segs, s in self.out if name in segs)
+    def svg(self, name: str, x0: float, y0: float, x1: float, y1: float) -> str:
+        seg = "band" if name.startswith("menu:") else name
+        body = "".join(s for segs, s, xr in self.out
+                       if seg in segs and (xr is None or (xr[0] < x1 and xr[1] > x0)))
         # keep only the defs this picture uses (and the defs those use)
         defs, rest, seen = [], list(self.defs), body
         while True:
@@ -839,15 +886,29 @@ class Card:
                 rest.remove(d)
             defs += used
             seen += "".join(used)
-        if name == "top":
+        if name == "head":
+            title, desc = f"{FULL_NAME} — {TITLE}", "Terminal window running the boot screen."
+        elif name == "top":
             title = f"{FULL_NAME} — {TITLE}"
             desc = "A BIOS boot screen and terminal windows: about me and recent projects. Updated daily."
+        elif name.startswith("menu:"):
+            key = name.split(":")[1].upper()
+            if key in MENU_LINKS:
+                label = "ESC EXIT" if key == "EXIT" else f"F{MENU.index(key) + 1} {key}"
+                title, desc = label, f"Opens {MENU_LINKS[key][1]}."
+            else:
+                title, desc = "Boot menu", "Boot screen header."
         elif name == "bottom":
             title, desc = "Tech stack", "Languages, libraries and tools, grouped by kind."
         else:
             r = self.data["repos"][int(name.split(":")[1])]
             title, desc = r["name"], r["description"] or "repository"
-        h = y1 - y0
+        h, w = y1 - y0, x1 - x0
+        weights = set()
+        if "<text" in body:
+            weights.add(400)
+        if re.search(r'class="[^"]*\bb\b', body):
+            weights.add(700)
         notes = ("<!-- Built by scripts/build_profile.py; edit that, not this file. "
                  "Font: Boot Mono, a subset of IBM Plex Mono, SIL Open Font License 1.1 "
                  "(assets/fonts/OFL.txt). Brand logos: Simple Icons (CC0 1.0); marks belong to "
@@ -855,10 +916,11 @@ class Card:
                  "(c) 2016 ol' dirty bashnerds, MIT. Git Logo by Jason Long, CC BY 3.0. Apache Spark "
                  "logo, Apache License 2.0. Full texts: scripts/ICONS_LICENSE.md. -->")
         return (
-            f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{num(h)}" '
-            f'viewBox="0 {num(y0)} {W} {num(h)}" role="img" aria-labelledby="ttl dsc" xml:space="preserve">'
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{num(w)}" height="{num(h)}" '
+            f'viewBox="{num(x0)} {num(y0)} {num(w)} {num(h)}" role="img" aria-labelledby="ttl dsc" '
+            f'xml:space="preserve">'
             f'<title id="ttl">{esc(title)}</title><desc id="dsc">{esc(desc)}</desc>{notes}'
-            f'<style>{self.style()}</style><defs>{"".join(defs)}</defs>'
+            f'<style>{self.style(weights)}</style><defs>{"".join(defs)}</defs>'
             + body + "</svg>\n"
         )
 
@@ -905,46 +967,105 @@ def write_data(cal: dict, repos: dict, stats: dict) -> None:
     DATA_FILE.write_text(out + "\n", encoding="utf-8", newline="\n")
 
 
+def menu_columns(keys: list[tuple[float, float, str]]) -> list[tuple[float, float, str | None]]:
+    """Cut the menu line into side-by-side pieces, one per label, given each
+    label's (x0, x1, MENU_LINKS key). Every cut is on a whole percent of the
+    width and falls in the space between two labels. A wide blank (before ESC)
+    becomes its own piece with no link."""
+    step = W / 100
+    cols, x = [], 0.0
+    for (_, a1, key), (b0, _, _) in zip(keys, keys[1:]):
+        if b0 - a1 > 4 * step:
+            end = math.ceil((a1 + 6) / step) * step
+            start = math.floor((b0 - 6) / step) * step
+            cols += [(x, end, key), (end, start, None)]
+            x = start
+        else:
+            cut = round((a1 + b0) / 2 / step) * step
+            if not a1 < cut < b0:
+                raise ValueError(f"no room to cut between menu labels at x={a1:.1f}..{b0:.1f}")
+            cols.append((x, cut, key))
+            x = cut
+    cols.append((x, float(W), keys[-1][2]))
+    return cols
+
+
 def slice_file(name: str, theme: str, repos: list[dict]) -> Path:
     if name.startswith("row:"):
         return REPO_DIR / f"{repos[int(name.split(':')[1])]['name']}-{theme}.svg"
+    if name.startswith("menu:"):
+        return MENU_DIR / f"{name.split(':')[1]}-{theme}.svg"
     return ASSETS / f"profile-{name}-{theme}.svg"
 
 
 def prune_rows(keep: set, folder: Path | None = None) -> list[Path]:
-    """Delete row pictures of repositories that are no longer listed."""
+    """Delete pictures in `folder` (repository rows by default) that this run
+    did not write, such as the row of a repository that dropped off the list."""
     gone = [f for f in sorted((folder or REPO_DIR).glob("*.svg")) if f not in keep]
     for f in gone:
         f.unlink()
     return gone
 
 
-def picture(stem: str, alt: str, href: str | None = None) -> str:
+def picture(stem: str, alt: str, href: str | None = None, width: str = "100%", align: str = "right") -> str:
     """One README picture with a dark and a light file. align="right" floats
-    it: floated pictures stack with no gap, so the cut card looks whole."""
+    it: floated pictures stack with no gap, so the cut card looks whole.
+    align="top" keeps it inline, for pieces that sit side by side on one line
+    (top alignment removes the gap under the line)."""
     dark, light = f"assets/{stem}-dark.svg", f"assets/{stem}-light.svg"
     pic = (f'<picture><source media="(prefers-color-scheme: dark)" srcset="{dark}">'
            f'<source media="(prefers-color-scheme: light)" srcset="{light}">'
-           f'<img src="{dark}" width="100%" align="right" alt="{html.escape(alt)}"></picture>')
+           f'<img src="{dark}" width="{width}" align="{align}" alt="{html.escape(alt)}"></picture>')
     return f'<a href="{html.escape(href)}">{pic}</a>' if href else pic
 
 
-def readme_block(repos: list[dict], icons: dict) -> str:
-    plain = [b.replace("**", "") for b in ABOUT]
-    top_alt = (f"{FULL_NAME}, {TITLE}, shown as a retro BIOS boot screen and terminal windows. "
-               f"{TAGLINE} About me: {'. '.join(plain)}. Live contribution stats, updated daily. "
-               "My most recently updated repositories follow, each one a link.")
-    rows = []
-    for r in repos:
-        lang = f" ({r['language']})" if r["language"] else ""
-        about = " ".join(r["description"].split()).rstrip(".")   # one line: a blank line would end the HTML block
-        desc = f": {about}" if about else ""
-        rows.append(picture(f"repos/{r['name']}", f"{r['name']}{lang}{desc}. Opens the repository on GitHub.",
-                            f"https://github.com/{USER}/{r['name']}"))
-    stack_alt = "Tech stack. " + " ".join(
-        f"{cat}: {', '.join(i['name'] for i in items)}." for cat, items in icons.items())
-    return "\n".join([README_START, "<div>", picture("profile-top", top_alt), *rows,
-                      picture("profile-bottom", stack_alt), "</div>", README_END])
+def describe(name: str, repos: list[dict], icons: dict) -> tuple[str, str, str | None]:
+    """(file stem, alt text, link or None) of one picture."""
+    if name == "head":
+        return "profile-head", "Terminal window running ./boot --verbose", None
+    if name == "top":
+        plain = [b.replace("**", "") for b in ABOUT]
+        return "profile-top", (
+            f"{FULL_NAME}, {TITLE}, shown as a retro BIOS boot screen and terminal windows. "
+            f"{TAGLINE} About me: {'. '.join(plain)}. Live contribution stats, updated daily. "
+            "My most recently updated repositories follow, each one a link."), None
+    if name == "bottom":
+        return "profile-bottom", "Tech stack. " + " ".join(
+            f"{cat}: {', '.join(i['name'] for i in items)}." for cat, items in icons.items()), None
+    if name.startswith("menu:"):
+        slug = name.split(":")[1]
+        key = slug.upper()
+        if key not in MENU_LINKS:
+            return f"menu/{slug}", "", None
+        url, what = MENU_LINKS[key]
+        label = "ESC EXIT" if key == "EXIT" else f"F{MENU.index(key) + 1} {key}"
+        return f"menu/{slug}", f"{label}: opens {what}", url
+    r = repos[int(name.split(":")[1])]
+    lang = f" ({r['language']})" if r["language"] else ""
+    about = " ".join(r["description"].split()).rstrip(".")   # one line: a blank line would end the HTML block
+    desc = f": {about}" if about else ""
+    return (f"repos/{r['name']}", f"{r['name']}{lang}{desc}. Opens the repository on GitHub.",
+            f"https://github.com/{USER}/{r['name']}")
+
+
+def readme_block(lines: list, repos: list[dict], icons: dict) -> str:
+    """The README picture block for Card.slices() lines. A full-width line is
+    one floated picture; the menu line is inline pieces with no space between
+    them, so they stay on one line."""
+    out = [README_START, "<div>"]
+    for _, _, pieces in lines:
+        if len(pieces) == 1:
+            out.append(picture(*describe(pieces[0][0], repos, icons)))
+            continue
+        widest = max(range(len(pieces)), key=lambda i: pieces[i][2] - pieces[i][1])
+        parts = []
+        for i, (name, x0, x1) in enumerate(pieces):
+            pct = (x1 - x0) / W * 100 - (MENU_SLACK if i == widest else 0)
+            width = f"{pct:.3f}".rstrip("0").rstrip(".") + "%"
+            parts.append(picture(*describe(name, repos, icons), width=width, align="top"))
+        out.append("".join(parts))
+    out += ["</div>", README_END]
+    return "\n".join(out)
 
 
 def update_readme(block: str, path: Path = README_FILE) -> bool:
@@ -1000,21 +1121,29 @@ def main() -> int:
     fonts = {w: base64.b64encode(p.read_bytes()).decode("ascii") for w, p in FONT_FILES.items()}
 
     REPO_DIR.mkdir(parents=True, exist_ok=True)
-    keep = set()
+    MENU_DIR.mkdir(parents=True, exist_ok=True)
+    keep, lines = set(), []
     for theme in THEMES:
         card = Card(theme, data, icons, read_portrait(theme), fonts)
         card.layout()
-        size = 0
-        for name, y0, y1 in card.slices():
-            path = slice_file(name, theme, items)
-            svg = card.svg(name, y0, y1)
-            path.write_text(svg, encoding="utf-8", newline="\n")
-            size += len(svg.encode("utf-8"))
-            keep.add(path)
-        print(f"wrote {len(card.slices())} {theme} pictures ({size / 1024:.0f} KB)")
-    for old in prune_rows(keep):
-        print(f"removed {old.relative_to(ROOT)}")
-    if update_readme(readme_block(items, icons)):
+        if lines and card.slices() != lines:
+            raise RuntimeError(f"{theme} pictures are cut differently from the first theme; "
+                               "the README can only describe one layout")
+        lines = card.slices()
+        size = count = 0
+        for y0, y1, pieces in lines:
+            for name, x0, x1 in pieces:
+                path = slice_file(name, theme, items)
+                svg = card.svg(name, x0, y0, x1, y1)
+                path.write_text(svg, encoding="utf-8", newline="\n")
+                size += len(svg.encode("utf-8"))
+                count += 1
+                keep.add(path)
+        print(f"wrote {count} {theme} pictures ({size / 1024:.0f} KB)")
+    for folder in (REPO_DIR, MENU_DIR):
+        for old in prune_rows(keep, folder):
+            print(f"removed {old.relative_to(ROOT)}")
+    if update_readme(readme_block(lines, items, icons)):
         print(f"wrote {README_FILE.relative_to(ROOT)} picture links")
 
     stored_stats = dict(stats)
