@@ -54,7 +54,7 @@ MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", 
 FULL_NAME = "Anirudh Raj Sharma"
 NAME_BIG = "ANIRUDH"
 NAME_SMALL = "RAJ SHARMA"
-TITLE = "ML Engineer | Full Stack Developer"
+TITLE = "AI Engineer | Full Stack Developer"
 TAGLINE = "Always open to interesting conversations, collaborations, and new opportunities."
 PROMPT_USER = "anirudh@ml-lab"
 FIRMWARE = "ML-LAB FIRMWARE  REV 3.1"
@@ -83,7 +83,7 @@ THEMES = {
         # has dense characters where the photo is bright (light ink on a
         # dark screen), portrait-light.txt where it is dark (dark ink on a
         # light screen). "scan" tints the glyphs under the sweeping band.
-        "screen": "#010409", "ink": "#58a6ff", "scan": "#ffffff",
+        "screen": "#010409", "ink": "#3e74b2", "scan": "#ffffff", "scan_peak": ".3",  # ink dimmed to about 70%
         "levels": ["#151b23", "#033a16", "#196c2e", "#2ea043", "#56d364"],
         "unlit": 0.09, "glow": True,
         "dots": ["#ff5f57", "#febc2e", "#28c840"], "dot_edge": "none",
@@ -93,7 +93,7 @@ THEMES = {
         "text": "#1f2328", "dim": "#59636e", "accent": "#0969da",
         "ok": "#1a7f37", "live": "#9a6700",
         "boot": "#eef2f6",
-        "screen": "#ffffff", "ink": "#0a3069", "scan": "#0a3069",  # scan = ink: the shades never lighten
+        "screen": "#ffffff", "ink": "#0a3069", "scan": "#0a3069", "scan_peak": ".55",  # scan = ink: the shades never lighten
         "levels": ["#eff2f5", "#aceebb", "#4ac26b", "#2da44e", "#116329"],
         "unlit": 0.04, "glow": False,
         "dots": ["#ff5f57", "#febc2e", "#28c840"], "dot_edge": "#00000026",
@@ -728,7 +728,7 @@ class Card:
         self.defs.append(f'<clipPath id="scr">{art(weight.strip())}</clipPath>'
                          f'<linearGradient id="band" x1="0" y1="0" x2="0" y2="1">'
                          f'<stop offset="0" stop-color="{th["scan"]}" stop-opacity="0"/>'
-                         f'<stop offset="1" stop-color="{th["scan"]}" stop-opacity=".55"/></linearGradient>')
+                         f'<stop offset="1" stop-color="{th["scan"]}" stop-opacity="{th["scan_peak"]}"/></linearGradient>')
         self.keyframes.append(f"@keyframes sb{{0%{{transform:translateY(0)}}70%,100%{{transform:translateY({num(h + band)}px)}}}}")
         self.add(f'<g clip-path="url(#scr)"><rect class="scan" x="{num(x)}" y="{num(y - band)}" width="{num(w)}" '
                  f'height="{band}" fill="url(#band)" style="animation:sb 5.4s linear 1.8s infinite"/></g>')
