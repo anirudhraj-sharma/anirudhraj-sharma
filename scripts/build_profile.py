@@ -3,7 +3,10 @@
 
     python scripts/build_profile.py
 
-Writes assets/profile-dark.svg, assets/profile-light.svg and assets/data.json.
+Writes the card as separate pictures, so each repository row can be a link:
+assets/profile-top-<theme>.svg, assets/repos/<repo>-<theme>.svg (one per row)
+and assets/profile-bottom-<theme>.svg. It also writes assets/data.json and
+the picture block of README.md (between the profile:start/end markers).
 
 Standard library only. GITHUB_TOKEN is used for the GitHub API when it is set;
 without it the unauthenticated limit (60 requests an hour) is plenty. If a
@@ -36,6 +39,9 @@ ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "assets"
 SCRIPTS = ROOT / "scripts"
 DATA_FILE = ASSETS / "data.json"
+REPO_DIR = ASSETS / "repos"         # one picture per repository row, so each row can be a link
+README_FILE = ROOT / "README.md"
+README_START, README_END = "<!-- profile:start -->", "<!-- profile:end -->"
 PORTRAIT_FILE = SCRIPTS / "portrait.txt"
 ICONS_FILE = SCRIPTS / "icons.json"
 FONT_FILES = {400: ASSETS / "fonts" / "plexmono-regular.woff2",
@@ -107,6 +113,9 @@ LEFT, RIGHT = PAD, W - PAD
 INNER = RIGHT - LEFT     # 912
 TITLE_H = 38
 GAP = 16                 # space between windows
+ROW_H = 26               # one repository row
+ROW_ASCENT = 18.5        # row picture top, measured up from the text baseline
+TAIL = 16                # empty space under the last picture (README spacing)
 FS = 13                  # body font size
 ADV = 0.6                # advance width of every glyph, in em
 LH = 22                  # body line height
@@ -423,19 +432,25 @@ class Card:
         self.icons = icons
         self.portrait = portrait
         self.fonts = fonts
-        self.out: list[str] = []
+        # The card is cut into pictures: "top", one "row:<k>" per repository
+        # and "bottom". Each element is tagged with the pictures it shows in.
+        self.out: list[tuple[frozenset, str]] = []
         self.defs: list[str] = []
         self.keyframes: list[str] = []
         self.y = 0.5
+        self.seg = "top"
+        self.cuts: list[float] = []      # y of each cut between two pictures
+        self.height = 0
 
-    def add(self, s: str) -> None:
-        self.out.append(s)
+    def add(self, s: str, segs: frozenset | None = None) -> None:
+        self.out.append((segs or frozenset([self.seg]), s))
 
     # ---- window chrome ----------------------------------------------------
     def window(self, cmd: str, caption: str, body) -> None:
         th, y = self.th, self.y
-        start = len(self.out)
+        seg0, start = self.seg, len(self.out)
         body_h = math.ceil(body(y + TITLE_H))   # whole pixels keep strokes crisp
+        spans = frozenset({seg0, self.seg}.union(*(t for t, _ in self.out[start:])))
         h = TITLE_H + body_h
         chrome = [
             f'<rect x="0.5" y="{num(y)}" width="959" height="{num(h)}" rx="10" fill="{th["page"]}"/>',
@@ -456,9 +471,9 @@ class Card:
         chrome.append(f'<rect x="{num(RIGHT - tag_w + .5)}" y="{num(cy - 10.5)}" width="{num(tag_w - 1)}" '
                       f'height="21" rx="10.5" fill="none" stroke="{th["border"]}"/>')
         chrome.append(text(RIGHT - tag_w / 2, cy + 4, caption, 11, "d", attrs=' text-anchor="middle"'))
-        self.out[start:start] = chrome
+        self.out[start:start] = [(spans if i == 0 else frozenset([seg0]), c) for i, c in enumerate(chrome)]
         self.add(f'<rect x="0.5" y="{num(y)}" width="959" height="{num(h)}" rx="10" '
-                 f'fill="none" stroke="{th["border"]}"/>')
+                 f'fill="none" stroke="{th["border"]}"/>', spans)
         self.y = y + h + GAP
 
     # ---- 1. boot screen ----------------------------------------------------
@@ -571,9 +586,9 @@ class Card:
         self.add(text(lx, cap_y, cap, 12, attrs=' style="animation:up .3s linear 1.9s both"'))
 
         bottom = max(cap_y, y) + 22
-        self.out[start:start] = [
+        self.out[start:start] = [(frozenset([self.seg]),
             f'<rect x="{px0 + .5}" y="{num(top + .5)}" width="{px1 - px0 - 1}" height="{num(bottom - top - 1)}" '
-            f'rx="8" fill="{th["boot"]}" stroke="{th["border"]}"/>']
+            f'rx="8" fill="{th["boot"]}" stroke="{th["border"]}"/>')]
         return bottom + 12 - (top - 12)
 
     def portrait_box(self, x: float, y: float, w: float, max_h: float) -> float:
@@ -685,14 +700,18 @@ class Card:
         name_w = max(16, max(len(r["name"]) for r in repos) + 3)
         lang_w = max(len(r["language"] or "-") for r in repos)
         desc_w = total - name_w - lang_w - 3
-        for r in repos:
+        for k, r in enumerate(repos):
+            self.seg = f"row:{k}"
+            self.cuts.append(y - ROW_ASCENT)
             desc = r["description"]
             if len(desc) > desc_w:
                 desc = desc[:desc_w - 1].rstrip(" ,.;:-—") + "…"
             self.add(text(LEFT, y, [(r["name"], "t b"), (" " * (name_w - len(r["name"])), "t"), (desc, "d")]))
             lang = r["language"] or "-"
             self.add(text(RIGHT - len(lang) * cw(), y, lang, cls="a"))
-            y += 26
+            y += ROW_H
+        self.cuts.append(y - ROW_ASCENT)
+        self.seg = "bottom"
         return y - top + 2
 
     # ---- 4. stack ---------------------------------------------------------
@@ -784,19 +803,51 @@ class Card:
               ".cv,.cvy,.scan{display:none}}"
         )
 
-    def render(self) -> str:
+    def layout(self) -> None:
+        """Lay out every window once. The repository window is then cut into
+        strips (see slices), one per row, so each row can carry its own link."""
         self.window("./boot --verbose", "profile", self.bios)
         self.window("cat about.md", "about me", self.about)
         self.window("ls --sort=time repos/", "recent work", self.projects)
+        if not self.cuts:                    # no repository rows: cut in the gap
+            self.cuts.append(self.y - GAP / 2 - 0.5)
+        self.seg = "bottom"
         self.window("tree stack/", "tech stack", self.stack)
-        h = math.ceil(self.y - GAP + 0.5)
+        self.height = math.ceil(self.y - GAP + 0.5)
         if self.th["glow"]:
             self.defs.append('<filter id="glow" x="-5%" y="-15%" width="110%" height="130%">'
                              '<feGaussianBlur stdDeviation="2.2" result="b"/>'
                              '<feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>')
-        title = f"{FULL_NAME} — {TITLE}"
-        desc = ("A BIOS boot screen and terminal windows: about me, recent projects, "
-                "and tech stack. Updated daily.")
+
+    def slices(self) -> list[tuple[str, float, float]]:
+        """(name, y0, y1) of each picture, top to bottom, edge to edge."""
+        names = ["top"] + [f"row:{k}" for k in range(len(self.cuts) - 1)] + ["bottom"]
+        edges = [0.0] + self.cuts + [self.height + TAIL]
+        return [(n, edges[i], edges[i + 1]) for i, n in enumerate(names)]
+
+    def svg(self, name: str, y0: float, y1: float) -> str:
+        body = "".join(s for segs, s in self.out if name in segs)
+        # keep only the defs this picture uses (and the defs those use)
+        defs, rest, seen = [], list(self.defs), body
+        while True:
+            used = [d for d in rest
+                    if any(f"url(#{i})" in seen or f'href="#{i}"' in seen
+                           for i in re.findall(r'\bid="([^"]+)"', d))]
+            if not used:
+                break
+            for d in used:
+                rest.remove(d)
+            defs += used
+            seen += "".join(used)
+        if name == "top":
+            title = f"{FULL_NAME} — {TITLE}"
+            desc = "A BIOS boot screen and terminal windows: about me and recent projects. Updated daily."
+        elif name == "bottom":
+            title, desc = "Tech stack", "Languages, libraries and tools, grouped by kind."
+        else:
+            r = self.data["repos"][int(name.split(":")[1])]
+            title, desc = r["name"], r["description"] or "repository"
+        h = y1 - y0
         notes = ("<!-- Built by scripts/build_profile.py; edit that, not this file. "
                  "Font: Boot Mono, a subset of IBM Plex Mono, SIL Open Font License 1.1 "
                  "(assets/fonts/OFL.txt). Brand logos: Simple Icons (CC0 1.0); marks belong to "
@@ -804,11 +855,11 @@ class Card:
                  "(c) 2016 ol' dirty bashnerds, MIT. Git Logo by Jason Long, CC BY 3.0. Apache Spark "
                  "logo, Apache License 2.0. Full texts: scripts/ICONS_LICENSE.md. -->")
         return (
-            f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{h}" viewBox="0 0 {W} {h}" '
-            f'role="img" aria-labelledby="ttl dsc" xml:space="preserve">'
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{num(h)}" '
+            f'viewBox="0 {num(y0)} {W} {num(h)}" role="img" aria-labelledby="ttl dsc" xml:space="preserve">'
             f'<title id="ttl">{esc(title)}</title><desc id="dsc">{esc(desc)}</desc>{notes}'
-            f'<style>{self.style()}</style><defs>{"".join(self.defs)}</defs>'
-            + "".join(self.out) + "</svg>\n"
+            f'<style>{self.style()}</style><defs>{"".join(defs)}</defs>'
+            + body + "</svg>\n"
         )
 
 
@@ -854,6 +905,62 @@ def write_data(cal: dict, repos: dict, stats: dict) -> None:
     DATA_FILE.write_text(out + "\n", encoding="utf-8", newline="\n")
 
 
+def slice_file(name: str, theme: str, repos: list[dict]) -> Path:
+    if name.startswith("row:"):
+        return REPO_DIR / f"{repos[int(name.split(':')[1])]['name']}-{theme}.svg"
+    return ASSETS / f"profile-{name}-{theme}.svg"
+
+
+def prune_rows(keep: set, folder: Path | None = None) -> list[Path]:
+    """Delete row pictures of repositories that are no longer listed."""
+    gone = [f for f in sorted((folder or REPO_DIR).glob("*.svg")) if f not in keep]
+    for f in gone:
+        f.unlink()
+    return gone
+
+
+def picture(stem: str, alt: str, href: str | None = None) -> str:
+    """One README picture with a dark and a light file. align="right" floats
+    it: floated pictures stack with no gap, so the cut card looks whole."""
+    dark, light = f"assets/{stem}-dark.svg", f"assets/{stem}-light.svg"
+    pic = (f'<picture><source media="(prefers-color-scheme: dark)" srcset="{dark}">'
+           f'<source media="(prefers-color-scheme: light)" srcset="{light}">'
+           f'<img src="{dark}" width="100%" align="right" alt="{html.escape(alt)}"></picture>')
+    return f'<a href="{html.escape(href)}">{pic}</a>' if href else pic
+
+
+def readme_block(repos: list[dict], icons: dict) -> str:
+    plain = [b.replace("**", "") for b in ABOUT]
+    top_alt = (f"{FULL_NAME}, {TITLE}, shown as a retro BIOS boot screen and terminal windows. "
+               f"{TAGLINE} About me: {'. '.join(plain)}. Live contribution stats, updated daily. "
+               "My most recently updated repositories follow, each one a link.")
+    rows = []
+    for r in repos:
+        lang = f" ({r['language']})" if r["language"] else ""
+        about = " ".join(r["description"].split()).rstrip(".")   # one line: a blank line would end the HTML block
+        desc = f": {about}" if about else ""
+        rows.append(picture(f"repos/{r['name']}", f"{r['name']}{lang}{desc}. Opens the repository on GitHub.",
+                            f"https://github.com/{USER}/{r['name']}"))
+    stack_alt = "Tech stack. " + " ".join(
+        f"{cat}: {', '.join(i['name'] for i in items)}." for cat, items in icons.items())
+    return "\n".join([README_START, "<div>", picture("profile-top", top_alt), *rows,
+                      picture("profile-bottom", stack_alt), "</div>", README_END])
+
+
+def update_readme(block: str, path: Path = README_FILE) -> bool:
+    """Replace the text between the profile markers. False if they are missing."""
+    with open(path, encoding="utf-8", newline="") as f:   # keep the file's own line endings
+        old = f.read()
+    a, b = old.find(README_START), old.find(README_END)
+    if a < 0 or b < a:
+        print(f"warning: profile markers not found in {path.name}; not updated", file=sys.stderr)
+        return False
+    new = old[:a] + block + old[b + len(README_END):]
+    if new != old:
+        path.write_text(new, encoding="utf-8", newline="")
+    return True
+
+
 def main() -> int:
     now = dt.datetime.now(dt.timezone.utc)
     today = now.date()
@@ -892,13 +999,23 @@ def main() -> int:
     icons = json.loads(ICONS_FILE.read_text(encoding="utf-8"))
     fonts = {w: base64.b64encode(p.read_bytes()).decode("ascii") for w, p in FONT_FILES.items()}
 
-    ASSETS.mkdir(parents=True, exist_ok=True)
+    REPO_DIR.mkdir(parents=True, exist_ok=True)
+    keep = set()
     for theme in THEMES:
         card = Card(theme, data, icons, read_portrait(theme), fonts)
-        svg = card.render()
-        path = ASSETS / f"profile-{theme}.svg"
-        path.write_text(svg, encoding="utf-8", newline="\n")
-        print(f"wrote {path.relative_to(ROOT)} ({len(svg.encode('utf-8')) / 1024:.0f} KB)")
+        card.layout()
+        size = 0
+        for name, y0, y1 in card.slices():
+            path = slice_file(name, theme, items)
+            svg = card.svg(name, y0, y1)
+            path.write_text(svg, encoding="utf-8", newline="\n")
+            size += len(svg.encode("utf-8"))
+            keep.add(path)
+        print(f"wrote {len(card.slices())} {theme} pictures ({size / 1024:.0f} KB)")
+    for old in prune_rows(keep):
+        print(f"removed {old.relative_to(ROOT)}")
+    if update_readme(readme_block(items, icons)):
+        print(f"wrote {README_FILE.relative_to(ROOT)} picture links")
 
     stored_stats = dict(stats)
     if last_push:
