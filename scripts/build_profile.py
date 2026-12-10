@@ -84,7 +84,6 @@ THEMES = {
         # dark screen), portrait-light.txt where it is dark (dark ink on a
         # light screen). "scan" tints the glyphs under the sweeping band.
         "screen": "#010409", "ink": "#3e74b2", "scan": "#ffffff", "scan_peak": ".3",  # ink dimmed to about 70%
-        "levels": ["#151b23", "#033a16", "#196c2e", "#2ea043", "#56d364"],
         "unlit": 0.09, "glow": True,
         "dots": ["#ff5f57", "#febc2e", "#28c840"], "dot_edge": "none",
     },
@@ -94,7 +93,6 @@ THEMES = {
         "ok": "#1a7f37", "live": "#9a6700",
         "boot": "#eef2f6",
         "screen": "#ffffff", "ink": "#0a3069", "scan": "#0a3069", "scan_peak": ".55",  # scan = ink: the shades never lighten
-        "levels": ["#eff2f5", "#aceebb", "#4ac26b", "#2da44e", "#116329"],
         "unlit": 0.04, "glow": False,
         "dots": ["#ff5f57", "#febc2e", "#28c840"], "dot_edge": "#00000026",
     },
@@ -412,108 +410,6 @@ def legible(color: str, th: dict, bg_key: str = "panel", need: float = 3.0) -> s
         if contrast(m, bg) >= need:
             return rgb_hex(m)
     return th["text"]
-
-
-# --------------------------------------------------------------------------
-# Snake timing: the single source of every git-log animation time.
-# --------------------------------------------------------------------------
-class SnakeClock:
-    """The snake feeds slowly and dashes across empty stretches, so most of
-    the loop is spent where there is something to eat.
-
-    Each step moves the head one cell along the route. A step onto a cell
-    with contributions takes FEED seconds, a step within NEAR_CELLS cells of
-    one takes NEAR seconds (it slows down on the way in and speeds up on
-    the way out), and every other step takes DASH seconds.
-    """
-    FEED = 0.085
-    NEAR = 0.04
-    DASH = 0.012
-    NEAR_CELLS = 2
-    LEAD = 0.6       # snake fades in on the first cell
-    SEGMENTS = 5
-    LINGER = 0.3     # pause on the last cell before fading
-    FADE = 0.5       # snake fade-out
-    RESET = 0.7      # eaten cells light up again
-    TAIL = 0.3       # quiet moment before the loop restarts
-
-    def __init__(self, food: list[bool]):
-        n = max(len(food), 1)
-        food = list(food) or [False]
-        # distance (in route cells) to the nearest cell with food
-        far = n + self.NEAR_CELLS + 1
-        dist, last = [far] * n, -far
-        for i in range(n):
-            if food[i]:
-                last = i
-            dist[i] = i - last
-        last = n + far
-        for i in reversed(range(n)):
-            if food[i]:
-                last = i
-            dist[i] = min(dist[i], last - i)
-        # the extra SEGMENTS-1 steps pull the tail onto the last cell
-        self.times = [self.LEAD]
-        for s in range(1, n + self.SEGMENTS - 1):
-            if s >= n:
-                step = self.NEAR
-            elif food[s]:
-                step = self.FEED
-            elif dist[s] <= self.NEAR_CELLS:
-                step = self.NEAR
-            else:
-                step = self.DASH
-            self.times.append(self.times[-1] + step)
-        self.cells = n
-        self.move_end = self.times[-1]
-        self.fade_end = self.move_end + self.LINGER + self.FADE
-        self.reset_end = self.fade_end + self.RESET
-        self.total = self.reset_end + self.TAIL
-
-    def arrive(self, i: int) -> float:
-        """When the head reaches route cell i."""
-        return self.times[min(max(i, 0), len(self.times) - 1)]
-
-    def kt(self, t: float) -> str:
-        return f"{min(max(t / self.total, 0.0), 1.0):.5f}".rstrip("0").rstrip(".") or "0"
-
-    def anim(self, attr: str, pairs: list) -> str:
-        """SMIL <animate> from [(seconds, value), ...]."""
-        times = ";".join(self.kt(t) for t, _ in pairs)
-        vals = ";".join(str(v) for _, v in pairs)
-        return (f'<animate attributeName="{attr}" values="{vals}" keyTimes="{times}" '
-                f'dur="{num(self.total)}s" repeatCount="indefinite"/>')
-
-    def eaten(self, i: int) -> str:
-        a = self.arrive(i)
-        return self.anim("opacity", [(0, 0), (a, 0), (a + self.FEED * 0.8, 0.85),
-                                     (self.fade_end, 0.85), (self.reset_end, 0), (self.total, 0)])
-
-    def visibility(self) -> str:
-        return self.anim("opacity", [(0, 0), (self.LEAD * 0.8, 1), (self.move_end + self.LINGER, 1),
-                                     (self.fade_end, 0), (self.total, 0)])
-
-    def motion(self, route: list, k: int) -> str:
-        """animateTransform for segment k (0 = head), lagging k cells behind."""
-        last = len(route) - 1
-        steps = last + self.SEGMENTS - 1
-        frames = [(0.0, route[0])]
-        for s in range(steps + 1):
-            frames.append((self.arrive(s), route[max(0, min(s - k, last))]))
-        frames.append((self.total, route[last]))
-        keep = [frames[0]]
-        for i in range(1, len(frames) - 1):
-            (t0, p0), (t1, p1), (t2, p2) = frames[i - 1], frames[i], frames[i + 1]
-            same_speed = abs((t1 - t0) - (t2 - t1)) < 1e-9
-            same_move = (round(p1[0] - p0[0], 2), round(p1[1] - p0[1], 2)) == \
-                        (round(p2[0] - p1[0], 2), round(p2[1] - p1[1], 2))
-            if not (same_speed and same_move):
-                keep.append(frames[i])
-        keep.append(frames[-1])
-        vals = ";".join(f"{num(x)},{num(y)}" for _, (x, y) in keep)
-        times = ";".join(self.kt(t) for t, _ in keep)
-        return (f'<animateTransform attributeName="transform" type="translate" values="{vals}" '
-                f'keyTimes="{times}" dur="{num(self.total)}s" repeatCount="indefinite"/>')
 
 
 # --------------------------------------------------------------------------
@@ -860,80 +756,6 @@ class Card:
                      f'd="{it["path"]}"/>')
         self.add(text(x + w / 2, y + h - 12, name, 11, "t", attrs=' text-anchor="middle"'))
 
-    # ---- 5. git log -------------------------------------------------------
-    def gitlog(self, top: float) -> float:
-        th = self.th
-        days = self.data["calendar"]["days"]
-        dates = [dt.date.fromisoformat(d[0]) for d in days]
-        first = dates[0] - dt.timedelta(days=(dates[0].weekday() + 1) % 7)   # the Sunday before
-        cells = []
-        for (iso, level, count), day in zip(days, dates):
-            week, dow = (day - first).days // 7, (day.weekday() + 1) % 7
-            cells.append((week, dow, level, count, day))
-        weeks = max(c[0] for c in cells) + 1
-        label_w = 30
-        pitch = min(16.0, math.floor((INNER - label_w) / weeks))
-        cs = pitch - 4
-        gw = weeks * pitch - (pitch - cs)
-        gx = LEFT + (INNER - label_w - gw) / 2 + label_w
-        gy = top + 40
-        self.defs.append(f'<rect id="cell" width="{num(cs)}" height="{num(cs)}" rx="{num(cs * 0.22)}"/>')
-
-        # month labels: at the first week that holds a new month
-        marks, prev = [], None
-        for week in range(weeks):
-            col = [c for c in cells if c[0] == week]
-            month = min(col, key=lambda c: c[1])[4].month
-            if month != prev:
-                marks.append((week, month))
-                prev = month
-        if len(marks) > 1 and marks[1][0] - marks[0][0] < 3:
-            marks.pop(0)
-        for week, month in marks:
-            self.add(text(gx + week * pitch, gy - 10, MONTHS[month - 1], 10.5, "d"))
-        for dow, name in ((1, "Mon"), (3, "Wed"), (5, "Fri")):
-            self.add(text(gx - 8, gy + dow * pitch + cs * 0.5 + 3.5, name, 10.5, "d",
-                          attrs=' text-anchor="end"'))
-
-        grid = []
-        for week, dow, level, _, _ in cells:
-            grid.append(f'<use href="#cell" x="{num(gx + week * pitch)}" y="{num(gy + dow * pitch)}" '
-                        f'class="c{level}"/>')
-        self.add("".join(grid))
-
-        # the snake: boustrophedon, week by week (down, then up, ...)
-        order = sorted(cells, key=lambda c: (c[0], c[1] if c[0] % 2 == 0 else -c[1]))
-        route = [(gx + c[0] * pitch, gy + c[1] * pitch) for c in order]
-        clock = SnakeClock([c[2] > 0 for c in order])
-        snake = ['<g class="snake">']
-        for i, c in enumerate(order):
-            if c[2] > 0:
-                x, y = route[i]
-                snake.append(f'<use href="#cell" x="{num(x)}" y="{num(y)}" class="c0" opacity="0">'
-                             f'{clock.eaten(i)}</use>')
-        snake.append("<g>" + clock.visibility())
-        for k in reversed(range(clock.SEGMENTS)):
-            op = 1 - k * 0.16
-            snake.append(f'<use href="#cell" class="a" opacity="{num(op)}">{clock.motion(route, k)}</use>')
-        snake.append("</g></g>")
-        self.add("".join(snake))
-
-        # footer: total, streaks, legend
-        st = self.data["stats"]
-        fy = gy + 7 * pitch + 24
-        self.add(text(LEFT, fy, [(f"{st['total']:,}", "t b"), (" contributions in the last year", "t")], 12))
-        mid = [("current streak ", "d"), (f"{st['current']}d", "l b"), ("  ·  longest ", "d"),
-               (f"{st['longest']}d", "t b")]
-        self.add(text(LEFT + (INNER - runs_len(mid) * cw(12)) / 2, fy, mid, 12))
-        lx = RIGHT - (len("more") * cw(11) + 6 + 5 * (cs + 3) + 6 + len("less") * cw(11))
-        self.add(text(lx, fy, "less", 11, "d"))
-        lx += len("less") * cw(11) + 6
-        for lv in range(5):
-            self.add(f'<use href="#cell" x="{num(lx + lv * (cs + 3))}" y="{num(fy - cs + 1)}" class="c{lv}"/>')
-        self.add(text(lx + 5 * (cs + 3) + 3, fy, "more", 11, "d"))
-        self.snake_seconds = clock.total
-        return fy - top + 22
-
     # ---- assembly ---------------------------------------------------------
     def style(self) -> str:
         th = self.th
@@ -941,14 +763,13 @@ class Card:
             f"@font-face{{font-family:'Boot Mono';font-weight:{w};"
             f"src:url(data:font/woff2;base64,{b64}) format('woff2')}}"
             for w, b64 in self.fonts.items())
-        levels = "".join(f".c{i}{{fill:{c}}}" for i, c in enumerate(th["levels"]))
         return (
             faces
             + "svg{font-size:13px}"
             + "text{font-family:'Boot Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre}"
             + f".t{{fill:{th['text']}}}.d{{fill:{th['dim']}}}.a{{fill:{th['accent']}}}"
             + f".k{{fill:{th['ok']}}}.l{{fill:{th['live']}}}.ink{{fill:{th['ink']}}}"
-            + ".b{font-weight:700}" + levels
+            + ".b{font-weight:700}"
             + ".pf{opacity:0}"
             + ".cv{transform-box:fill-box;transform-origin:100% 50%}"
             + ".cvy{transform-box:fill-box;transform-origin:50% 100%}"
@@ -960,7 +781,7 @@ class Card:
             + "@keyframes fl{0%{opacity:0}30%{opacity:.9}42%{opacity:.35}58%,100%{opacity:1}}"
             + "".join(self.keyframes)
             + "@media (prefers-reduced-motion:reduce){*{animation:none!important}"
-              ".cv,.cvy,.scan,.snake{display:none}}"
+              ".cv,.cvy,.scan{display:none}}"
         )
 
     def render(self) -> str:
@@ -968,7 +789,6 @@ class Card:
         self.window("cat about.md", "about me", self.about)
         self.window("ls --sort=time repos/", "recent work", self.projects)
         self.window("tree stack/", "tech stack", self.stack)
-        self.window("git log --since=12.months | heatmap", "last 12 months", self.gitlog)
         h = math.ceil(self.y - GAP + 0.5)
         if self.th["glow"]:
             self.defs.append('<filter id="glow" x="-5%" y="-15%" width="110%" height="130%">'
@@ -976,7 +796,7 @@ class Card:
                              '<feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>')
         title = f"{FULL_NAME} — {TITLE}"
         desc = ("A BIOS boot screen and terminal windows: about me, recent projects, "
-                "tech stack and a contribution graph with a snake. Updated daily.")
+                "and tech stack. Updated daily.")
         notes = ("<!-- Built by scripts/build_profile.py; edit that, not this file. "
                  "Font: Boot Mono, a subset of IBM Plex Mono, SIL Open Font License 1.1 "
                  "(assets/fonts/OFL.txt). Brand logos: Simple Icons (CC0 1.0); marks belong to "
@@ -1078,8 +898,7 @@ def main() -> int:
         svg = card.render()
         path = ASSETS / f"profile-{theme}.svg"
         path.write_text(svg, encoding="utf-8", newline="\n")
-        print(f"wrote {path.relative_to(ROOT)} ({len(svg.encode('utf-8')) / 1024:.0f} KB, "
-              f"snake loop {card.snake_seconds:.1f}s)")
+        print(f"wrote {path.relative_to(ROOT)} ({len(svg.encode('utf-8')) / 1024:.0f} KB)")
 
     stored_stats = dict(stats)
     if last_push:
