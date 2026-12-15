@@ -1,16 +1,16 @@
 {
   "user": "anirudhraj-sharma",
   "stats": {
-    "total": 564,
-    "current": 5,
+    "total": 565,
+    "current": 0,
     "longest": 31,
     "last_push": {
-      "repo": "SteeringControl",
-      "date": "2026-12-11"
+      "repo": "portfolio",
+      "date": "2026-12-14"
     }
   },
   "calendar": {
-    "total": 564,
+    "total": 565,
     "days": [
       ["2025-12-14", 0, 0],
       ["2025-12-15", 0, 0],
@@ -376,13 +376,22 @@
       ["2026-12-10", 2, 14],
       ["2026-12-11", 1, 4],
       ["2026-12-12", 1, 1],
-      ["2026-12-13", 0, 0]
+      ["2026-12-13", 1, 1],
+      ["2026-12-14", 0, 0],
+      ["2026-12-15", 0, 0]
     ],
-    "fetched": "2026-12-13"
+    "fetched": "2026-12-15"
   },
   "repos": {
-    "fetched": "2026-12-13",
+    "fetched": "2026-12-15",
     "items": [
+      {
+        "name": "portfolio",
+        "description": "Personal portfolio site",
+        "language": "TypeScript",
+        "stars": 0,
+        "pushed_at": "2026-12-14T21:07:45Z"
+      },
       {
         "name": "SteeringControl",
         "description": "Use an iPhone as a free 100 Hz PC sim-racing steering wheel with Assetto Corsa haptics (Windows, BeamNG, Forza) — C# / .NET 8, Swift, ESP32-S3 C++, Python.",
@@ -403,13 +412,6 @@
         "language": "Python",
         "stars": 0,
         "pushed_at": "2026-12-08T22:52:55Z"
-      },
-      {
-        "name": "portfolio",
-        "description": "Personal portfolio site",
-        "language": "TypeScript",
-        "stars": 0,
-        "pushed_at": "2026-12-07T21:07:50Z"
       },
       {
         "name": "Socratic-OT",
